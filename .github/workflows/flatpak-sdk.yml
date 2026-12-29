@@ -26,6 +26,7 @@ jobs:
         arch: [x86_64, aarch64]
         app: [calendar, calculator, weather]
     env:
+      SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
       SOURCE_REVISION: ${{ inputs.revision || github.event.pull_request.head.sha }}
       RELEASE_DATE: ${{ inputs.release_date || '2026-11-05' }}
       APP: ${{ matrix.app }}
@@ -70,7 +71,7 @@ jobs:
           assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == revision
           manifest = json.loads(Path(f'packaging/flatpak/{app_id}.json').read_text())
           manifest['modules'][-1]['sources'] = [{
-              'type': 'git', 'url': 'https://github.com/NextKde/kos-apps.git', 'commit': revision}]
+              'type': 'git', 'url': f"https://github.com/{os.environ['SOURCE_REPO']}.git", 'commit': revision}]
           manifest['modules'][-1]['config-opts'].append(f'-DKOS_FLATPAK_RELEASE_DATE={release_date}')
           (root / f'{app_id}.json').write_text(json.dumps(manifest, indent=2) + '\n')
           environment = {}
@@ -143,6 +144,8 @@ jobs:
           spec = importlib.util.spec_from_file_location('prepare_bundle', 'packaging/flatpak/prepare-bundle.py')
           helper = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(helper)
+          # Only the unsigned PR check follows the head repository.
+          helper.REPOSITORY = f"https://github.com/{os.environ['SOURCE_REPO']}.git"
           work = Path('tmp/candidate-import')
           work.mkdir()
           helper.import_candidate(Path('tmp/sdk'), 'org.nextks.' + os.environ['APP'],
