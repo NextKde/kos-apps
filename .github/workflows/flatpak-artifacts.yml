@@ -195,7 +195,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SIGNING_KEY"
-          [[ "$SIGNING_FINGERPRINT" =~ ^[0-9A-F]{40}([0-9A-F]{24})?$ ]]
+          test "$SIGNING_FINGERPRINT" = "3751DC833ED4BC7E797A9766ADF7411B531A56B4"
           install -d -m 700 tmp/flatpak-signing
           printf '%s' "$SIGNING_KEY" | gpg --batch --homedir "$PWD/tmp/flatpak-signing" --import
       - name: Build and sign artifacts (no tests or application launch)
@@ -256,15 +256,49 @@ jobs:
         with:
           name: org.nextks.${{ matrix.app }}-flatpak-native
           path: tmp/signed
-      - name: Check the final signed bytes on a fresh native runner without keys
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: NextKde/appCatalog
+          ref: 6555ac54f11744eb9a9cda264ac47b331eab9944
+          path: tmp/catalog
+          persist-credentials: false
+          sparse-checkout: apps
+      - name: Check the final signed bytes with the pinned public identity
         env:
           APP: ${{ matrix.app }}
+          EXPECTED_PRIMARY: 3751DC833ED4BC7E797A9766ADF7411B531A56B4
         run: |
           set -euo pipefail
           test "$(uname -m)" = "${{ matrix.arch }}"
           (cd tmp/signed && sha256sum -c "org.nextks.$APP.SHA256SUMS")
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y flatpak xvfb xauth xdotool dbus-x11 libgl1-mesa-dri
+          sudo apt-get install --no-install-recommends -y flatpak gnupg ostree xvfb xauth xdotool dbus-x11 libgl1-mesa-dri
+          id="org.nextks.$APP"
+          install -d -m700 tmp/public
+          jq -er --arg primary "$EXPECTED_PRIMARY" --arg app "$id" '
+            select(.appId == $app and .repository == "NextKde/kos-apps" and .publisher.fingerprint == $primary)
+            | .publisher.publicKey' "tmp/catalog/apps/$id.json" | base64 -d > tmp/public/publisher.gpg
+          echo 'b787e745332613288928929d4091038700fe83165aa361f8502ad5d20d8e8429  tmp/public/publisher.gpg' | sha256sum -c -
+          for file in "tmp/signed/$id.flatpak-release.json" "tmp/signed/$id.SHA256SUMS" tmp/signed/"$id"*-release-materials.tar.gz; do
+            gpg --batch --homedir "$PWD/tmp/public" --no-default-keyring --no-auto-key-retrieve \
+              --keyring "$PWD/tmp/public/publisher.gpg" --status-fd 1 --verify "$file.sig" "$file" \
+              | grep -E "^\[GNUPG:\] VALIDSIG .* $EXPECTED_PRIMARY$"
+          done
+          export NK_FLATPAK_PUBLIC_KEY="$PWD/tmp/public/publisher.gpg"
+          export LC_ALL=C.UTF-8
+          arch="$(uname -m)"
+          repo="$PWD/tmp/verify"
+          ostree --repo="$repo" init --mode=archive-z2
+          ostree --repo="$repo" remote add --gpg-import="$NK_FLATPAK_PUBLIC_KEY" publisher "file://$repo"
+          for path in tmp/signed/"$id"-*-"$arch".flatpak tmp/signed/"$id".Sources-*-"$arch".flatpak; do
+            flatpak build-import-bundle "$repo" "$path"
+          done
+          for ref in "app/$id/$arch/stable" "runtime/$id.Sources/$arch/stable"; do
+            ostree --repo="$repo" show --gpg-verify-remote=publisher "$ref" > tmp/verified
+            grep -F 'Good signature from' tmp/verified
+            grep -F 'Primary key ID ADF7411B531A56B4' tmp/verified
+          done
+          ostree --repo="$repo" fsck
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak --user install --noninteractive --assumeyes flathub org.kde.Platform//6.11
           dbus-run-session -- xvfb-run -a -s '-screen 0 1520x1040x24' \
@@ -297,7 +331,7 @@ jobs:
           set -eu
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends kwin-dev kwin-wayland breeze libkdecorations3-dev \
-            extra-cmake-modules libwayland-dev libxkbcommon-dev libepoxy-dev libqt6opengl6-dev qt6-base-private-dev \
+            extra-cmake-modules libdrm-dev libwayland-dev libxkbcommon-dev libepoxy-dev libqt6opengl6-dev qt6-base-private-dev \
             cmake ninja-build g++ libgl1-mesa-dri dbus-x11 qdbus-qt6 xvfb xauth imagemagick flatpak fonts-noto-cjk
           cmake -S tmp/core/kwin/kos-bridge -B tmp/bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build tmp/bridge --target kos_bridge --parallel 2

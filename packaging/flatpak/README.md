@@ -31,7 +31,9 @@ per-architecture material archives keep their own original plans and signatures.
 The x86_64 supporting files keep their previous names. The separate aarch64
 build info, metadata and file inventory include `.aarch64.` in their filenames.
 Separate native runners with no signing material install and open the final
-bundles offline. A nested compositor checks KWin takeover on x86_64. Publication
+bundles offline after verifying the manifest, checksums, materials, app and
+Sources against the publisher public key pinned from catalog-13. A key rotation
+requires a separately reviewed update of this public pin. A nested compositor checks KWin takeover on x86_64. Publication
 requires a new version and matching uploaded digests in the draft. Do not reuse
 an old tag or replace an existing published asset.
 

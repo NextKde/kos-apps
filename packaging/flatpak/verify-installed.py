@@ -25,7 +25,10 @@ def main(app, path, commit):
     if arch != os.uname().machine or app_id in get("flatpak", "--user", "list", "--app", "--columns=application").splitlines():
         raise SystemExit("Use a clean native runner")
     command = ["flatpak", "--user"]
-    run(*command, "install", "--noninteractive", "--assumeyes", "--no-deps", "--bundle", path)
+    install = [*command, "install", "--noninteractive", "--assumeyes", "--no-deps", "--bundle"]
+    if (path.parent / f"{app_id}.flatpak-release.json").is_file():
+        install.append("--gpg-file=" + os.environ["NK_FLATPAK_PUBLIC_KEY"])
+    run(*install, path)
     try:
         assert get(*command, "info", "--show-commit", app_id) == commit
         assert get(*command, "info", "--show-ref", app_id) == f"app/{app_id}/{arch}/stable"
@@ -51,7 +54,7 @@ def main(app, path, commit):
         marker.write_text("fixture")
         run(*command, "uninstall", "--noninteractive", "--assumeyes", app_id)
         assert marker.read_text() == "fixture"
-        run(*command, "install", "--noninteractive", "--assumeyes", "--no-deps", "--bundle", path)
+        run(*install, path)
         assert get(*command, "info", "--show-commit", app_id) == commit
     finally:
         if app_id in get(*command, "list", "--app", "--columns=application").splitlines():
