@@ -2,9 +2,18 @@ name: Build unsigned Flatpak SDK candidates
 
 # Build evidence only. Signing and publication require separate reviewed steps.
 on:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+      release_date:
+        type: string
+        required: true
   pull_request:
     paths:
       - '.github/workflows/flatpak-sdk.yml'
+      - '.github/workflows/flatpak-artifacts.yml'
       - 'packaging/flatpak/**'
   workflow_dispatch:
     inputs:
@@ -28,24 +37,28 @@ jobs:
     env:
       SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
       SOURCE_REVISION: ${{ inputs.revision || github.event.pull_request.head.sha }}
-      RELEASE_DATE: ${{ inputs.release_date || '2026-11-05' }}
+      RELEASE_DATE: ${{ inputs.release_date }}
       APP: ${{ matrix.app }}
     steps:
       - name: Validate immutable inputs
         run: |
           [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          RELEASE_DATE="${RELEASE_DATE:-$(date -u +%F)}"
           [[ "$RELEASE_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
-      - uses: actions/checkout@v4
+          echo "RELEASE_DATE=$RELEASE_DATE" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ env.SOURCE_REVISION }}
           persist-credentials: false
       - name: Check signed-plan byte preservation
-        run: python3 packaging/flatpak/test_bundle_plan.py -v
+        run: |
+          python3 packaging/flatpak/test_bundle_plan.py -v
+          python3 packaging/flatpak/test_dual_plan.py -v
       - name: Provision disposable build environment
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder ostree gnupg python3 curl
+          sudo apt-get install -y flatpak flatpak-builder ostree gnupg python3 curl xvfb xauth xdotool dbus-x11
           mkdir -p tmp/sdk/evidence
           curl --fail --location --proto '=https' --proto-redir '=https' \
             --connect-timeout 15 --max-time 60 \
@@ -90,7 +103,7 @@ jobs:
           flatpak remotes --user --show-details > tmp/sdk/evidence/remotes.txt
           flatpak --version > tmp/sdk/evidence/flatpak-version.txt
           flatpak-builder --version > tmp/sdk/evidence/builder-version.txt
-      - name: Build app and source export without signing or installing
+      - name: Build the application and corresponding source export
         run: |
           flatpak-builder --user --arch=${{ matrix.arch }} --default-branch=stable \
             --disable-rofiles-fuse --disable-tests --bundle-sources \
@@ -153,7 +166,11 @@ jobs:
           PY
           tar -C tmp/sdk -czf "tmp/org.nextks.$APP-unsigned-sdk-${{ matrix.arch }}.tar.gz" \
             repo evidence "org.nextks.$APP.json"
-      - uses: actions/upload-artifact@v4
+      - name: Install and exercise the unsigned candidate in a private offline session
+        run: |
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1520x1040x24' \
+            python3 packaging/flatpak/verify-installed.py "$APP" tmp/sdk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: org.nextks.${{ matrix.app }}-unsigned-sdk-${{ matrix.arch }}
