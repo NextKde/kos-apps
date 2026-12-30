@@ -23,7 +23,7 @@ shutil.copy2(Path("tmp/bridge/kos_bridge.so"), plugins)
 sock = f"wayland-controls-{os.getpid()}"
 qdbus = shutil.which("qdbus6") or shutil.which("qdbus-qt6") or "/usr/lib/qt6/bin/qdbus"
 env = dict(os.environ, XDG_CONFIG_HOME=str(config), QT_PLUGIN_PATH=str(out / "plugins"),
-           LIBGL_ALWAYS_SOFTWARE="1", QT_LOGGING_RULES="kwin_core.debug=true")
+           LIBGL_ALWAYS_SOFTWARE="1", KWIN_COMPOSE="O2", QT_LOGGING_RULES="kwin_core.debug=true")
 
 
 def check_window(scenario):
@@ -43,9 +43,15 @@ def check_window(scenario):
                            and not w.get("background") and not w.get("sampling")]
                 if len(painted) >= 1:
                     print("Confirmed KWin cooperative rendering", scenario, [w["localRect"] for w in painted])
-                    time.sleep(.3)
-                    subprocess.run(["import", "-window", "root", str(out / f"{scenario}-kwin.png")],
-                                   check=True, timeout=10)
+                    print("Window evidence", painted, flush=True)
+                    time.sleep(1.5)
+                    capture = out / f"{scenario}-kwin.png"
+                    capture_env = dict(os.environ, WAYLAND_DISPLAY=sock, XDG_SESSION_TYPE="wayland",
+                                       XDG_CURRENT_DESKTOP="KDE", QT_QPA_PLATFORM="wayland")
+                    subprocess.run(["spectacle", "-b", "-n", "-f", "-o", str(capture)],
+                                   env=capture_env, check=True, timeout=20)
+                    if not capture.is_file() or capture.stat().st_size < 9000:
+                        raise RuntimeError("Missing composited screen")
                     break
             time.sleep(.15)
         else:
@@ -58,7 +64,7 @@ def check_window(scenario):
             proc.wait(timeout=20)
 
 
-kwin = subprocess.Popen(["kwin_wayland", "--x11-display", os.environ["DISPLAY"], "--socket", sock,
+kwin = subprocess.Popen(["kwin_wayland", "--virtual", "--socket", sock,
                          "--width", "1520", "--height", "1040", "--no-lockscreen",
                          "--no-global-shortcuts", "--no-kactivities"], env=env)
 try:

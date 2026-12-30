@@ -12,6 +12,28 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     steps:
+      - name: Prepare a software render device on the disposable hosted VM
+        if: runner.environment == 'github-hosted'
+        run: |
+          set -eu
+          uname -r
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends acl kmod
+          if ! modinfo vgem >/dev/null; then
+            sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+          fi
+          sudo modprobe vgem
+          sudo udevadm settle
+          for gpu in /sys/class/drm/card[0-9]*; do
+            name="$(basename "$gpu")"
+            [[ "$name" =~ ^card[0-9]+$ ]] || continue
+            path="$(readlink -f "$gpu")"
+            echo "$path"
+            case "$path" in
+              */vgem*/drm/card*) sudo setfacl -m "u:$(id -un):rw" "/dev/dri/$name" ;;
+            esac
+          done
+          ls -l /dev/dri/
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -31,10 +53,9 @@ jobs:
       - name: Build the pinned bridge for the disposable compositor
         run: |
           set -eu
-          sudo apt-get update
           sudo apt-get install -y --no-install-recommends kwin-dev kwin-wayland breeze libkdecorations3-dev \
             extra-cmake-modules libdrm-dev libwayland-dev libxkbcommon-dev libepoxy-dev libqt6opengl6-dev qt6-base-private-dev \
-            cmake ninja-build g++ libgl1-mesa-dri dbus-x11 qdbus-qt6 xvfb xauth imagemagick flatpak ostree fonts-noto-cjk
+            cmake ninja-build g++ libgl1-mesa-dri dbus-x11 qdbus-qt6 xvfb xauth imagemagick kde-spectacle flatpak ostree fonts-noto-cjk
           cmake -S tmp/core/kwin/kos-bridge -B tmp/bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build tmp/bridge --target kos_bridge --parallel 2
       - name: Verify the installed native window with the real compositor
