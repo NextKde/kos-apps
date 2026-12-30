@@ -41,7 +41,7 @@ jobs:
           test "$(uname -m)" = "${{ matrix.arch }}"
           (cd tmp/signed && sha256sum -c "org.nextks.$APP.SHA256SUMS")
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get install --no-install-recommends -y flatpak gnupg ostree imagemagick xvfb xauth xdotool dbus-x11 libgl1-mesa-dri
+          sudo apt-get install --no-install-recommends -y flatpak libflatpak0 gnupg ostree imagemagick xvfb xauth xdotool dbus-x11 libgl1-mesa-dri
           flatpak --version
           dpkg-query -W flatpak libflatpak0 libostree-1-1 libglib2.0-0t64
           id="org.nextks.$APP"
