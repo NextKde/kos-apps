@@ -1,0 +1,77 @@
+name: Verify protected signed bundles on native Flatpak
+on:
+  push:
+    branches: [review/kos-signed-install]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed:
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [calculator, calendar, weather]
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c6975e71d3e1d5f870f570890d5e3a20f26a6eb0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: org.nextks.${{ matrix.app }}-flatpak-native
+          run-id: 52661187061
+          github-token: ${{ github.token }}
+          path: tmp/signed
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: NextKde/appCatalog
+          ref: 6555ac54f11744eb9a9cda264ac47b331eab9944
+          path: tmp/catalog
+          persist-credentials: false
+          sparse-checkout: apps
+      - name: Check the final signed bytes with the pinned public identity
+        env:
+          APP: ${{ matrix.app }}
+          EXPECTED_PRIMARY: 3751DC833ED4BC7E797A9766ADF7411B531A56B4
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          (cd tmp/signed && sha256sum -c "org.nextks.$APP.SHA256SUMS")
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get install --no-install-recommends -y flatpak gnupg ostree imagemagick xvfb xauth xdotool dbus-x11 libgl1-mesa-dri
+          flatpak --version
+          dpkg-query -W flatpak libflatpak0 libostree-1-1 libglib2.0-0t64
+          id="org.nextks.$APP"
+          install -d -m700 tmp/public
+          jq -er --arg primary "$EXPECTED_PRIMARY" --arg app "$id" '
+            select(.appId == $app and .repository == "NextKde/kos-apps" and .publisher.fingerprint == $primary)
+            | .publisher.publicKey' "tmp/catalog/apps/$id.json" | base64 -d > tmp/public/publisher.gpg
+          echo 'b787e745332613288928929d4091038700fe83165aa361f8502ad5d20d8e8429  tmp/public/publisher.gpg' | sha256sum -c -
+          for file in "tmp/signed/$id.flatpak-release.json" "tmp/signed/$id.SHA256SUMS" tmp/signed/"$id"*-release-materials.tar.gz; do
+            gpg --batch --homedir "$PWD/tmp/public" --no-default-keyring --no-auto-key-retrieve \
+              --keyring "$PWD/tmp/public/publisher.gpg" --status-fd 1 --verify "$file.sig" "$file" \
+              | grep -E "^\[GNUPG:\] VALIDSIG .* $EXPECTED_PRIMARY$"
+          done
+          export NK_FLATPAK_PUBLIC_KEY="$PWD/tmp/public/publisher.gpg"
+          export LC_ALL=C.UTF-8
+          arch="$(uname -m)"
+          repo="$PWD/tmp/verify"
+          ostree --repo="$repo" init --mode=archive-z2
+          ostree --repo="$repo" remote add --gpg-import="$NK_FLATPAK_PUBLIC_KEY" publisher "file://$repo"
+          for path in tmp/signed/"$id"-*-"$arch".flatpak tmp/signed/"$id".Sources-*-"$arch".flatpak; do
+            flatpak build-import-bundle "$repo" "$path"
+          done
+          for ref in "app/$id/$arch/stable" "runtime/$id.Sources/$arch/stable"; do
+            ostree --repo="$repo" show --gpg-verify-remote=publisher "$ref" > tmp/verified
+            grep -F 'Good signature from' tmp/verified
+            grep -F 'Primary key ID ADF7411B531A56B4' tmp/verified
+          done
+          ostree --repo="$repo" fsck
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak --user install --noninteractive --assumeyes flathub org.kde.Platform//6.11
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1520x1040x24' \
+            python3 packaging/flatpak/verify-installed.py "$APP" tmp/signed
+
