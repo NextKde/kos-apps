@@ -39,13 +39,24 @@ def main(app, path, commit):
         assert header[:6] == b"\x7fELF\x02\x01"
         assert struct.unpack_from("<H", header, 18)[0] == {"x86_64": 62, "aarch64": 183}[arch]
         proc = subprocess.Popen([*command, "run", "--unshare=network", "--env=QT_QPA_PLATFORM=xcb",
-                                 "--env=QT_QUICK_BACKEND=software", "--env=LANG=C.UTF-8", app_id])
+                                 "--env=LIBGL_ALWAYS_SOFTWARE=1", "--env=QSG_RHI_BACKEND=opengl",
+                                 "--env=LANG=C.UTF-8", app_id])
         try:
             subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name", app.title()],
                            check=True, timeout=65)
-            time.sleep(2)
-            assert proc.poll() is None
-            run("xdotool", "search", "--onlyvisible", "--name", app.title())
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline:
+                time.sleep(1)
+                assert proc.poll() is None
+                window = get("xdotool", "search", "--onlyvisible", "--name", app.title()).splitlines()[-1]
+                pixels = subprocess.check_output(["import", "-silent", "-window", window, "-depth", "8", "rgb:-"],
+                                                 timeout=10)
+                # A mapped but empty surface is not a successful launch.
+                if len(pixels) > 300000 and len(set(pixels)) >= 48:
+                    print("Confirmed visible application content", app_id, arch)
+                    break
+            else:
+                raise RuntimeError("Window is still blank")
         finally:
             if proc.poll() is None:
                 run("flatpak", "kill", app_id)

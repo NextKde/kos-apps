@@ -58,7 +58,7 @@ jobs:
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder ostree gnupg python3 curl xvfb xauth xdotool dbus-x11
+          sudo apt-get install -y flatpak flatpak-builder ostree gnupg python3 curl imagemagick libgl1-mesa-dri xvfb xauth xdotool dbus-x11
           mkdir -p tmp/sdk/evidence
           curl --fail --location --proto '=https' --proto-redir '=https' \
             --connect-timeout 15 --max-time 60 \
