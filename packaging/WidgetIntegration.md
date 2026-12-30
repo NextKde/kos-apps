@@ -69,6 +69,28 @@ The reader accepts only current-user regular files, walks without following
 symlinks, limits the file to 512 KiB, JSON depth/array/object/string sizes and
 validates expected field types. Unsupported layouts fail closed.
 
+Calendar selects up to 16 event occurrences across eight local dates starting
+with today. It reserves places in this order:
+
+1. Timed events starting today within the next hour, earliest first.
+2. Timed events that started today and are still running.
+3. Today's all-day events and events continuing from an earlier date.
+4. Other events starting later today.
+5. Events that finished today after starting today, most recently ended first.
+6. Future dates, earliest first.
+
+The selected events are published in start order, with UID and recurrence ID
+breaking ties. Timed events use the actual occurrence time in the system zone.
+All-day events keep their calendar dates. A multi-day event excludes its end
+date, consistent with Calendar's day view. Open todos retain their own 16 slots.
+
+The summary skips empty IDs and IDs longer than 512 UTF-16 units. Rows over
+15 KiB of compact JSON, with strings over 8192 UTF-16 units, or with invalid
+or oversized attachment/tag lists use a compact form. This keeps the ID, title
+(up to 512 UTF-16 units), dates, recurrence identity and completion or all-day
+flags where applicable. The original calendar data stays intact. The writer
+checks the final size before replacing the previous snapshot atomically.
+
 Weather validation follows the standalone Go producer's fields: required current
 readings include finite temperature/apparent temperature, humidity, wind, integer
 weather code, boolean day/night and a valid ISO time; location requires ID/name

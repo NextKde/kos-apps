@@ -601,6 +601,135 @@ QJsonObject todoOccurrenceObject(const KCalendarCore::Todo::Ptr &todo,
     return object;
 }
 
+constexpr int widgetRowLimit = 16;
+constexpr qsizetype widgetByteLimit = 512 * 1024;
+constexpr qsizetype widgetStringLimit = 8192;
+
+// Preserve the normal event/todo fields. If a single row exceeds the reader's
+// limits, keep its identity, display text and dates without editing the store.
+QJsonObject widgetRow(const QJsonObject &row)
+{
+    const auto fits = [](const QJsonValue &value) {
+        return value.isString() && value.toString().size() <= widgetStringLimit;
+    };
+    bool valid = true;
+    for (auto it = row.constBegin(); it != row.constEnd() && valid; ++it) {
+        const QJsonValue value = it.value();
+        if (value.isString()) {
+            valid = fits(value);
+        } else if (value.isArray()) { // Todo tags and image paths are flat string lists.
+            const QJsonArray array = value.toArray();
+            valid = array.size() <= 192 && std::all_of(array.begin(), array.end(), fits);
+        }
+    }
+    // Budget for both independent lists and leave room for the envelope.
+    constexpr qsizetype rowBytes = (widgetByteLimit - 32 * 1024) / (2 * widgetRowLimit);
+    if (valid && QJsonDocument(row).toJson(QJsonDocument::Compact).size() <= rowBytes)
+        return row;
+
+    QJsonObject summary;
+    for (const auto *key : {"id", "seriesId", "start", "end", "allDay", "recurrenceId",
+                            "due", "completed"}) {
+        const QString name = QString::fromLatin1(key);
+        if (row.contains(name))
+            summary.insert(name, row.value(name));
+    }
+    QString title = row.value(QStringLiteral("title")).toString().left(512);
+    if (!title.isEmpty() && title.back().isHighSurrogate())
+        title.chop(1);
+    summary.insert(QStringLiteral("title"), title);
+    return summary;
+}
+
+bool widgetIdValid(const QString &id)
+{
+    return !id.isEmpty() && id.size() <= 512;
+}
+
+enum class WidgetPriority { Soon, InProgress, AllDayOrContinuing, LaterToday, Finished, Future };
+
+struct WidgetOccurrence {
+    KCalendarCore::Event::Ptr event;
+    QDateTime start;
+    QDateTime end;
+    QDateTime recurrenceId;
+    QDateTime sortStart;
+    WidgetPriority priority;
+};
+
+bool chronological(const WidgetOccurrence &a, const WidgetOccurrence &b)
+{
+    if (a.sortStart != b.sortStart)
+        return a.sortStart < b.sortStart;
+    if (a.event->uid() != b.event->uid())
+        return a.event->uid() < b.event->uid();
+    return a.recurrenceId < b.recurrenceId;
+}
+
+bool higherPriority(const WidgetOccurrence &a, const WidgetOccurrence &b)
+{
+    if (a.priority != b.priority)
+        return a.priority < b.priority;
+    if (a.priority == WidgetPriority::Finished && a.end != b.end)
+        return a.end > b.end;
+    return chronological(a, b);
+}
+
+QList<WidgetOccurrence> widgetOccurrences(const KCalendarCore::MemoryCalendar &calendar,
+                                         const QDateTime &now)
+{
+    const QTimeZone zone = now.timeZone();
+    const QDate today = now.date();
+    const QDate until = today.addDays(8);
+    const QDateTime soon = now.addSecs(60 * 60); // Maximum Dock reminder lead time.
+    KCalendarCore::OccurrenceIterator iterator(calendar, today.startOfDay(zone),
+                                               until.startOfDay(zone).addMSecs(-1));
+    QList<WidgetOccurrence> selected;
+    selected.reserve(widgetRowLimit);
+    while (iterator.hasNext()) {
+        iterator.next();
+        const auto event = qSharedPointerDynamicCast<KCalendarCore::Event>(iterator.incidence());
+        if (!event || !widgetIdValid(event->uid()))
+            continue;
+        const QDateTime start = iterator.occurrenceStartDate();
+        if (!start.isValid())
+            continue;
+        const QDateTime end = iterator.occurrenceEndDate();
+        // Use the actual start of moved instances. All-day dates are floating.
+        const bool allDay = event->allDay();
+        const QDate startDay = allDay ? start.date() : start.toTimeZone(zone).date();
+        const QDate endDay = allDay ? end.date() : end.toTimeZone(zone).date();
+        // Calendar excludes the end day of a multi-day event.
+        if (startDay >= until || (startDay < today && (!endDay.isValid() || endDay <= today)))
+            continue;
+
+        WidgetPriority priority;
+        if (startDay > today)
+            priority = WidgetPriority::Future;
+        else if (allDay || startDay < today)
+            priority = WidgetPriority::AllDayOrContinuing;
+        else if (start > now)
+            priority = start <= soon ? WidgetPriority::Soon : WidgetPriority::LaterToday;
+        else
+            priority = end > now ? WidgetPriority::InProgress : WidgetPriority::Finished;
+
+        // OccurrenceIterator groups series, so a later candidate may displace
+        // the least useful one at the heap root. Serialize only the survivors.
+        WidgetOccurrence candidate{event, start, end, iterator.recurrenceId(),
+                                   allDay ? startDay.startOfDay(zone) : start, priority};
+        if (selected.size() == widgetRowLimit) {
+            if (!higherPriority(candidate, selected.front()))
+                continue;
+            std::pop_heap(selected.begin(), selected.end(), higherPriority);
+            selected.removeLast();
+        }
+        selected.append(std::move(candidate));
+        std::push_heap(selected.begin(), selected.end(), higherPriority);
+    }
+    std::sort(selected.begin(), selected.end(), chronological);
+    return selected;
+}
+
 bool writeAtomic(const QString &path, const QByteArray &contents, QString *message)
 {
     QSaveFile file(path);
@@ -1089,34 +1218,17 @@ void PimStore::writeWidgetSnapshot()
     // save callback; a failed write or unreadable store cannot publish ahead.
     if (d->dirty || !d->writable)
         return;
-    const QDate today = QDate::currentDate();
-
-    // Build the widget payload straight from the in-memory model. Routing
-    // this through snapshot()+eventsForRange() serialized the whole store to
-    // JSON twice and parsed it back just to keep a 16-item subset.
-    const QHash<QString, QString> todoByEvent =
-        todoIdsByLinkedEvent(d->calendar.data());
-
+    const QDateTime now = QDateTime::currentDateTime(QTimeZone::systemTimeZone());
+    const auto todoByEvent = todoIdsByLinkedEvent(d->calendar.data());
     QJsonArray events;
-    const QTimeZone zone = d->calendar->timeZone();
-    KCalendarCore::OccurrenceIterator iterator(
-        *d->calendar, QDateTime(today, QTime(0, 0), zone),
-        QDateTime(today.addDays(8), QTime(0, 0), zone).addMSecs(-1));
-    while (iterator.hasNext() && events.size() < 16) {
-        iterator.next();
-        const auto event = qSharedPointerDynamicCast<KCalendarCore::Event>(
-            iterator.incidence());
-        if (event) {
-            events.append(eventObject(event, iterator.occurrenceStartDate(),
-                                      iterator.occurrenceEndDate(),
-                                      iterator.recurrenceId(), d->calendar.data(),
-                                      &todoByEvent));
-        }
+    for (const auto &item : widgetOccurrences(*d->calendar, now)) {
+        events.append(widgetRow(eventObject(item.event, item.start, item.end,
+                                            item.recurrenceId, d->calendar.data(), &todoByEvent)));
     }
 
     QList<KCalendarCore::Todo::Ptr> openTodos;
     for (const KCalendarCore::Todo::Ptr &todo : d->calendar->rawTodos()) {
-        if (!todo->isCompleted())
+        if (!todo->isCompleted() && widgetIdValid(todo->uid()))
             openTodos.append(todo);
     }
     // Same ordering the full snapshot applies to its todo section once the
@@ -1134,8 +1246,8 @@ void PimStore::writeWidgetSnapshot()
     });
     QJsonArray todos;
     for (const KCalendarCore::Todo::Ptr &todo : std::as_const(openTodos)) {
-        todos.append(todoObject(todo));
-        if (todos.size() >= 16)
+        todos.append(widgetRow(todoObject(todo)));
+        if (todos.size() >= widgetRowLimit)
             break;
     }
 
@@ -1155,22 +1267,25 @@ void PimStore::writeWidgetSnapshot()
         {QStringLiteral("channel"), channel},
         {QStringLiteral("storageMode"), storageMode},
         {QStringLiteral("storagePath"), QDir(d->storageDirectory).absolutePath()},
-        {QStringLiteral("timeZone"), QString::fromUtf8(QTimeZone::systemTimeZoneId())},
+        {QStringLiteral("timeZone"), QString::fromUtf8(now.timeZone().id())},
         {QStringLiteral("revision"), static_cast<double>(d->revision)},
-        {QStringLiteral("generatedAt"), static_cast<double>(
-             QDateTime::currentMSecsSinceEpoch())},
-        {QStringLiteral("today"), today.toString(Qt::ISODate)},
+        {QStringLiteral("generatedAt"), static_cast<double>(now.toMSecsSinceEpoch())},
+        {QStringLiteral("today"), now.date().toString(Qt::ISODate)},
         {QStringLiteral("events"), events},
         {QStringLiteral("todos"), todos},
     };
+    const QByteArray bytes = QJsonDocument(widgetSnapshot).toJson(QJsonDocument::Compact);
+    if (bytes.size() > widgetByteLimit
+        || widgetSnapshot.value(QStringLiteral("storagePath")).toString().size() > widgetStringLimit) {
+        qWarning() << "PIM widget snapshot exceeds the reader's limits";
+        return;
+    }
     if (!QDir().mkpath(d->storageDirectory))
         return;
     QString message;
     const QString path = QDir(d->storageDirectory).filePath(
         QStringLiteral("widget-snapshot.json"));
-    if (!writeAtomic(path,
-                     QJsonDocument(widgetSnapshot).toJson(QJsonDocument::Compact),
-                     &message)) {
+    if (!writeAtomic(path, bytes, &message)) {
         qWarning() << "Unable to update PIM widget snapshot:" << message;
     }
 }
