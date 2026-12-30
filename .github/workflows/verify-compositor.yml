@@ -55,7 +55,12 @@ jobs:
           set -eu
           sudo apt-get install -y --no-install-recommends kwin-dev kwin-wayland breeze libkdecorations3-dev \
             extra-cmake-modules libdrm-dev libwayland-dev libxkbcommon-dev libepoxy-dev libqt6opengl6-dev qt6-base-private-dev \
-            cmake ninja-build g++ libgl1-mesa-dri dbus-x11 qdbus-qt6 xvfb xauth imagemagick kde-spectacle flatpak ostree fonts-noto-cjk
+            cmake ninja-build g++ libgl1-mesa-dri dbus-x11 qdbus-qt6 xvfb xauth python3-pil kde-spectacle libkf6service-bin flatpak ostree fonts-noto-cjk
+          # Let KService discover Spectacle through the distribution's Plasma menu.
+          mkdir -p tmp/menu
+          (cd tmp/menu && apt-get download plasma-workspace && \
+            dpkg-deb --fsys-tarfile plasma-workspace_*.deb | tar -xf - ./etc/xdg/menus/plasma-applications.menu)
+          grep -F 'org.kde.KWin.ScreenShot2' /usr/share/applications/*[sS]pectacle*.desktop
           cmake -S tmp/core/kwin/kos-bridge -B tmp/bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build tmp/bridge --target kos_bridge --parallel 2
       - name: Verify the installed native window with the real compositor
@@ -84,10 +89,11 @@ jobs:
             flatpak build-bundle --arch=x86_64 "$archdir/repo" "tmp/packages/$app-0.2.5-x86_64.flatpak" "$app" stable
             flatpak --user install --noninteractive --assumeyes --no-deps --bundle tmp/packages/"$app"-*-x86_64.flatpak
             test "$(flatpak --user info --show-commit "$app")" = "$(ostree --repo="$archdir/repo" rev-parse "app/$app/x86_64/stable")"
-            dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1100x24' python3 packaging/flatpak/check_kwin.py "$short"
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1100x24' /usr/bin/python3 packaging/flatpak/check_kwin.py "$short"
             flatpak --user uninstall --assumeyes --noninteractive "$app"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
           name: kos-apps-kwin-acceptance
           path: tmp/controls/*/*-kwin.png
