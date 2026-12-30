@@ -53,7 +53,9 @@ SDK corresponding-source obligations or prove aggregate license compliance;
 inspect actual source completeness, configuration, linking and notices manually.
 
 `flatpak-sdk.yml` builds unsigned candidates on packaging pull requests or by
-manual dispatch. It retains the app/Sources OSTree repository, pinned manifest,
+manual dispatch. Each app runs on both native x86_64 and aarch64 runners.
+Select the matching `<appId>-unsigned-sdk-<arch>` artifact for each candidate.
+It retains the app/Sources OSTree repository, pinned manifest,
 SDK/runtime commits, and official build-remote metadata as CI artifacts. It has
 no signing secrets and does not install apps or publish Releases. A PR build is
 not a signed release, and its release date is only candidate metadata. Downloaded
