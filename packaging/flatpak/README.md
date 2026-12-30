@@ -21,6 +21,25 @@ architecture invocation creates a separate manifest; combining architectures
 requires deliberately merging and re-signing that app's manifest, not overwriting
 one architecture's metadata with another's.
 
+For a VERSION change on main, the protected workflow waits for application tests,
+then calls the unsigned SDK workflow on that commit and date. It verifies both
+candidate repositories before loading the existing signing identity. It signs
+the app and Sources for each architecture. `combine-plans.py` checks the common
+source evidence, both OSTree refs, bundle digests, exact metadata bytes and sizes.
+The protected job signs the resulting two-entry manifest and checksums. The
+per-architecture material archives keep their own original plans and signatures.
+The x86_64 supporting files keep their previous names. The separate aarch64
+build info, metadata and file inventory include `.aarch64.` in their filenames.
+Separate native runners with no signing material install and open the final
+bundles offline after verifying the manifest, checksums, materials, app and
+Sources against the publisher public key pinned from catalog-13. A key rotation
+requires a separately reviewed update of this public pin. An isolated, virtual
+KWin session uses Mesa software OpenGL and Spectacle on a disposable x86_64
+runner. Each declared control slot in the active window must have visible
+button pixels. The virtual graphics device and menu are test dependencies only.
+Publication requires a new version and matching uploaded digests in the draft. Do not reuse
+an old tag or replace an existing published asset.
+
 A single stable `vX.Y.Z` release contains app-ID-prefixed files:
 
 - `<appId>-<version>-<arch>.flatpak`
@@ -57,7 +76,8 @@ manual dispatch. Each app runs on both native x86_64 and aarch64 runners.
 Select the matching `<appId>-unsigned-sdk-<arch>` artifact for each candidate.
 It retains the app/Sources OSTree repository, pinned manifest,
 SDK/runtime commits, and official build-remote metadata as CI artifacts. It has
-no signing secrets and does not install apps or publish Releases. A PR build is
+no signing secrets. Each disposable runner installs and opens its native bundle
+offline, checks ELF, identity and data retention, and uninstalls the app. A PR build is
 not a signed release, and its release date is only candidate metadata. Downloaded
 remote keys are inspection evidence, not automatic core trust-policy updates.
 
