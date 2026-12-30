@@ -33,8 +33,11 @@ build info, metadata and file inventory include `.aarch64.` in their filenames.
 Separate native runners with no signing material install and open the final
 bundles offline after verifying the manifest, checksums, materials, app and
 Sources against the publisher public key pinned from catalog-13. A key rotation
-requires a separately reviewed update of this public pin. A nested compositor checks KWin takeover on x86_64. Publication
-requires a new version and matching uploaded digests in the draft. Do not reuse
+requires a separately reviewed update of this public pin. An isolated, virtual
+KWin session uses Mesa software OpenGL and Spectacle on a disposable x86_64
+runner. Each declared control slot in the active window must have visible
+button pixels. The virtual graphics device and menu are test dependencies only.
+Publication requires a new version and matching uploaded digests in the draft. Do not reuse
 an old tag or replace an existing published asset.
 
 A single stable `vX.Y.Z` release contains app-ID-prefixed files:
