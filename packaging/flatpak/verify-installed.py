@@ -26,9 +26,26 @@ def main(app, path, commit):
         raise SystemExit("Use a clean native runner")
     command = ["flatpak", "--user"]
     install = [*command, "install", "--noninteractive", "--assumeyes", "--no-deps", "--bundle"]
-    if (path.parent / f"{app_id}.flatpak-release.json").is_file():
-        install.append("--gpg-file=" + os.environ["NK_FLATPAK_PUBLIC_KEY"])
-    run(*install, path)
+    signed = (path.parent / f"{app_id}.flatpak-release.json").is_file()
+
+    def install_exact():
+        if signed:
+            # The authenticated, origin-free bundle is the only install input.
+            # Check both its bytes and the signature on its exact commit.
+            evidence = Path(os.environ["NK_VERIFIED_REPO"])
+            opt = "--repo=" + str(evidence)
+            signed_ref = f"app/{app_id}/{arch}/stable"
+            assert get("ostree", opt, "rev-parse", signed_ref) == commit
+            proof = get("ostree", opt, "show", "--gpg-verify-remote=publisher", commit)
+            assert "Good signature from" in proof and "Primary key ID ADF7411B531A56B4" in proof
+            with path.open("rb") as stream:
+                assert hashlib.file_digest(stream, "sha256").hexdigest() == package["sha256"]
+        run(*install, path)
+        assert get(*command, "info", "--show-commit", app_id) == commit
+        if signed:
+            print("Installed the exact publisher-verified commit", commit, flush=True)
+
+    install_exact()
     try:
         assert get(*command, "info", "--show-commit", app_id) == commit
         assert get(*command, "info", "--show-ref", app_id) == f"app/{app_id}/{arch}/stable"
@@ -65,8 +82,7 @@ def main(app, path, commit):
         marker.write_text("fixture")
         run(*command, "uninstall", "--noninteractive", "--assumeyes", app_id)
         assert marker.read_text() == "fixture"
-        run(*install, path)
-        assert get(*command, "info", "--show-commit", app_id) == commit
+        install_exact()
     finally:
         if app_id in get(*command, "list", "--app", "--columns=application").splitlines():
             run(*command, "uninstall", "--noninteractive", "--assumeyes", app_id)

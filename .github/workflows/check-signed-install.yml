@@ -32,6 +32,10 @@ jobs:
           path: tmp/catalog
           persist-credentials: false
           sparse-checkout: apps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: tmp/review
+          persist-credentials: false
       - name: Check the final signed bytes with the pinned public identity
         env:
           APP: ${{ matrix.app }}
@@ -70,8 +74,9 @@ jobs:
             grep -F 'Primary key ID ADF7411B531A56B4' tmp/verified
           done
           ostree --repo="$repo" fsck
+          export NK_VERIFIED_REPO="$repo"
           flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak --user install --noninteractive --assumeyes flathub org.kde.Platform//6.11
           dbus-run-session -- xvfb-run -a -s '-screen 0 1520x1040x24' \
-            python3 packaging/flatpak/verify-installed.py "$APP" tmp/signed
+            python3 tmp/review/packaging/flatpak/verify-installed.py "$APP" tmp/signed
 
