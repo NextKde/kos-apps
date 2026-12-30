@@ -17,7 +17,7 @@ def run(*args):
     subprocess.run(args, check=True, timeout=120)
 
 
-def main(app, path, commit):
+def main(app, path, commit, expected_sha):
     if os.getenv("GITHUB_ACTIONS") != "true" or app not in ("calculator", "calendar", "weather"):
         raise SystemExit("Disposable application CI only")
     app_id = "org.nextks." + app
@@ -26,9 +26,26 @@ def main(app, path, commit):
         raise SystemExit("Use a clean native runner")
     command = ["flatpak", "--user"]
     install = [*command, "install", "--noninteractive", "--assumeyes", "--no-deps", "--bundle"]
-    if (path.parent / f"{app_id}.flatpak-release.json").is_file():
-        install.append("--gpg-file=" + os.environ["NK_FLATPAK_PUBLIC_KEY"])
-    run(*install, path)
+    signed = expected_sha is not None
+
+    def install_exact():
+        if signed:
+            # The authenticated, origin-free bundle is the only install input.
+            # Check both its bytes and the signature on its exact commit.
+            evidence = Path(os.environ["NK_VERIFIED_REPO"])
+            opt = "--repo=" + str(evidence)
+            signed_ref = f"app/{app_id}/{arch}/stable"
+            assert get("ostree", opt, "rev-parse", signed_ref) == commit
+            proof = get("ostree", opt, "show", "--gpg-verify-remote=publisher", commit)
+            assert "Good signature from" in proof and "Primary key ID ADF7411B531A56B4" in proof
+            with path.open("rb") as stream:
+                assert hashlib.file_digest(stream, "sha256").hexdigest() == expected_sha
+        run(*install, path)
+        assert get(*command, "info", "--show-commit", app_id) == commit
+        if signed:
+            print("Installed the exact publisher-verified commit", commit, flush=True)
+
+    install_exact()
     try:
         assert get(*command, "info", "--show-commit", app_id) == commit
         assert get(*command, "info", "--show-ref", app_id) == f"app/{app_id}/{arch}/stable"
@@ -65,8 +82,7 @@ def main(app, path, commit):
         marker.write_text("fixture")
         run(*command, "uninstall", "--noninteractive", "--assumeyes", app_id)
         assert marker.read_text() == "fixture"
-        run(*install, path)
-        assert get(*command, "info", "--show-commit", app_id) == commit
+        install_exact()
     finally:
         if app_id in get(*command, "list", "--app", "--columns=application").splitlines():
             run(*command, "uninstall", "--noninteractive", "--assumeyes", app_id)
@@ -80,7 +96,10 @@ if __name__ == "__main__":
     app_id = "org.nextks." + application
     folder = Path(root)
     arch = get("flatpak", "--default-arch")
+    expected_sha = None
     if (folder / "repo").is_dir():
+        if os.getenv("NK_VERIFIED_REPO"):
+            raise ValueError("Signed acceptance cannot use an unsigned SDK repository")
         repo = "--repo=" + str(folder / "repo")
         identity = get("ostree", repo, "rev-parse", f"app/{app_id}/{arch}/stable")
         bundle = folder / "unsigned.flatpak"
@@ -92,7 +111,8 @@ if __name__ == "__main__":
         package = plan["bundles"][arch]
         assert package["asset"] == f"{app_id}-{plan['version']}-{arch}.flatpak"
         bundle = folder / package["asset"]
-        with bundle.open("rb") as stream:
-            assert hashlib.file_digest(stream, "sha256").hexdigest() == package["sha256"]
+        expected_sha = package["sha256"]
+        if not expected_sha or not os.getenv("NK_VERIFIED_REPO"):
+            raise ValueError("Missing signed acceptance evidence")
         identity = package["commit"]
-    main(application, bundle, identity)
+    main(application, bundle, identity, expected_sha)

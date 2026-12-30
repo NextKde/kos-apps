@@ -37,6 +37,19 @@ requires a separately reviewed update of this public pin. An isolated, virtual
 KWin session uses Mesa software OpenGL and Spectacle on a disposable x86_64
 runner. Each declared control slot in the active window must have visible
 button pixels. The virtual graphics device and menu are test dependencies only.
+The installed-package check verifies the pinned publisher on each exact OSTree
+commit, checks signed hashes before both installs and compares both installed
+commit IDs with the verified one. It uses the regular offline bundle install
+path. Passing the extra CLI `--gpg-file` option for these origin-free bundles
+crashed Flatpak 1.14.6 and 1.16.6 after both signed refs had verified.
+The detached signatures, OSTree signatures, installation, launch and reinstall
+checks are all mandatory.
+
+If only the installation harness needs a correction after a failed run, the
+exact merge title `Retry signed Flatpak vX.Y.Z` requests a complete fresh run
+for the version in VERSION. An existing tag or draft blocks the request.
+No assets are promoted from a failed run.
+
 Publication requires a new version and matching uploaded digests in the draft. Do not reuse
 an old tag or replace an existing published asset.
 
