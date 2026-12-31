@@ -45,25 +45,22 @@ reinstall can reuse it. That is not old-to-new migration.
 
 ## Explicit legacy purge
 
-The tool is maintained in the NextKde core repository as
-[`tools/purge-legacy-apps.py`](https://github.com/NextKde/NextKde/blob/main/tools/purge-legacy-apps.py). Run it as the
-owning desktop user, never root or sudo. These are commands for a human to review
-and execute, not actions performed by Settings or during this implementation:
+The core repository maintains the [cleanup tool](https://github.com/NextKde/NextKde/blob/main/tools/maintenance/purge-legacy-apps.py) and its [legacy cleanup instructions](https://github.com/NextKde/NextKde/blob/main/docs/app-store/ProfileMigration.md#explicit-legacy-purge).
+
+**Deletion includes personal data and is irreversible.** Back up your data first.
+Run the read-only inventory from the core repository as the owning desktop user,
+without sudo. For example, to inspect Calendar, run
 
 ```sh
-# Read-only inventory; inspect every DELETE / UNINSTALL / RETAINED / BLOCKED line.
-python3 tools/purge-legacy-apps.py --app calendar
-# Only after making any desired backup and closing applications/helpers:
-python3 tools/purge-legacy-apps.py --app calendar --apply
-# Select calendar, calculator, weather or all. Noninteractive destructive consent:
-python3 tools/purge-legacy-apps.py --app all --apply --yes
+python3 tools/maintenance/purge-legacy-apps.py --app calendar
 ```
 
-`--apply` requires typing `DELETE LEGACY APPS AND DATA` in a terminal unless
-`--yes` is supplied. **Deletion includes personal data and is irreversible.**
+Review the exact paths and retained items before following the current instructions.
+Cleanup requires separate interactive confirmation for each application.
 The tool does not install a replacement, migrate, back up or restore data.
+Selecting all applications also includes the native ListenFree program, with its own confirmation.
 
-It only deletes:
+For Calendar, Calculator and Weather, the tool only deletes the following items.
 
 - Old short-key source roots/state after exact retired appId/installer ownership,
   revision, known installed-file and activation-link checks. Calendar includes
@@ -77,7 +74,7 @@ It only deletes:
   `$XDG_STATE_HOME/quickshell/kos-weather/standalone-backend`.
 
 It does not guess ownership of plain historical core/distro/Nix binaries or delete
-`/usr`, `/usr/local`, the whole core, shared runtimes, ListenFree or KMusic. Such
+`/usr`, `/usr/local`, the whole core, shared runtimes or KMusic. Such
 candidates are `RETAINED`, requiring their original manager. Shared
 `NextKde/KosApplications.conf` and core Weather state are kept because they are
 not exclusively owned by these three apps. Non-default historical profiles,
